@@ -216,19 +216,75 @@ def to_excel(sheets: dict):
 st.markdown("""
 <style>
 .block-container {padding-top: 1.5rem;}
-.kpi {background: #ffffff; border: 1px solid #e6e9ef; border-radius: 12px; padding: 14px 16px;}
-.kpi .l {font-size: 13px; color: #6b7280;}
-.kpi .v {font-size: 24px; font-weight: 700; color: #111827;}
-.kpi.red .v {color: #dc2626;} .kpi.green .v {color: #16a34a;}
-.card {border: 1px solid #e6e9ef; border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; background: #fafbfc;}
+/* ---------- KPI cards ---------- */
+.kpi {border-radius: 16px; padding: 16px 18px; color: #fff; position: relative; overflow: hidden;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.12); transition: transform .15s ease; min-height: 98px;}
+.kpi:hover {transform: translateY(-3px);}
+.kpi .l {font-size: 13px; opacity: .92; font-weight: 600; letter-spacing: .2px;}
+.kpi .v {font-size: 26px; font-weight: 800; margin-top: 4px;}
+.kpi .i {position: absolute; right: 12px; top: 8px; font-size: 38px; opacity: .28;}
+.kpi.blue   {background: linear-gradient(135deg, #2563eb, #60a5fa);}
+.kpi.purple {background: linear-gradient(135deg, #7c3aed, #c084fc);}
+.kpi.orange {background: linear-gradient(135deg, #ea580c, #fbbf24);}
+.kpi.pink   {background: linear-gradient(135deg, #db2777, #f472b6);}
+.kpi.teal   {background: linear-gradient(135deg, #0d9488, #2dd4bf);}
+.kpi.indigo {background: linear-gradient(135deg, #4338ca, #818cf8);}
+.kpi.green  {background: linear-gradient(135deg, #15803d, #4ade80);}
+.kpi.red    {background: linear-gradient(135deg, #dc2626, #fb7185);}
+/* ---------- Page header ---------- */
+.hero {background: linear-gradient(120deg, #4f46e5 0%, #9333ea 45%, #ec4899 100%); color: #fff;
+       border-radius: 18px; padding: 20px 24px; margin-bottom: 18px; box-shadow: 0 8px 24px rgba(79,70,229,.25);}
+.hero h2 {margin: 0; color: #fff; font-size: 28px;}
+.hero p {margin: 4px 0 0 0; opacity: .9;}
+.sec {font-size: 19px; font-weight: 700; margin: 22px 0 8px 0; padding-left: 10px; border-left: 5px solid #8b5cf6;}
+.card {border: 1px solid #e6e9ef; border-left: 5px solid #8b5cf6; border-radius: 12px; padding: 14px 16px;
+       margin-bottom: 10px; background: #faf5ff;}
 .footer {text-align:center; color:#9ca3af; font-size:12px; margin-top:30px;}
+/* ---------- Sidebar ---------- */
+[data-testid="stSidebar"] {background: linear-gradient(180deg, #1e1b4b 0%, #312e81 55%, #4c1d95 100%);}
+[data-testid="stSidebar"] * {color: #f5f3ff;}
+[data-testid="stSidebar"] .footer {color: #c4b5fd;}
+[data-testid="stSidebar"] hr {border-color: rgba(255,255,255,.2);}
+[data-testid="stSidebar"] [data-testid="stRadio"], [data-testid="stSidebar"] [data-testid="stRadio"] > div {width: 100%;}
+[data-testid="stSidebar"] [role="radiogroup"] {gap: 9px; width: 100%;}
+[data-testid="stSidebar"] [role="radiogroup"] > div {width: 100%; border-radius: 12px; box-shadow: 0 3px 10px rgba(0,0,0,.28);
+    transition: all .15s ease; border: 2px solid transparent;}
+[data-testid="stSidebar"] [role="radiogroup"] [data-testid="stRadioOption"] {width: 100%; padding: 10px 14px; cursor: pointer; margin: 0;}
+[data-testid="stSidebar"] [role="radiogroup"] [data-testid="stRadioOption"] > div > div:not([data-testid="stMarkdownContainer"]) {display: none;}
+[data-testid="stSidebar"] [role="radiogroup"] [data-testid="stRadioOption"] p {font-weight: 700; font-size: 15px; color: #fff !important;}
+[data-testid="stSidebar"] [role="radiogroup"] > div:hover {transform: translateX(4px); filter: brightness(1.12);}
+[data-testid="stSidebar"] [role="radiogroup"] > div[data-selected="true"], [data-testid="stSidebar"] [role="radiogroup"] > div:has(input:checked) {
+    border: 2px solid #fff; transform: translateX(6px);
+    box-shadow: 0 0 0 3px rgba(255,255,255,.25), 0 6px 16px rgba(0,0,0,.4);}
+[data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(1) {background: linear-gradient(90deg, #2563eb, #3b82f6);}
+[data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(2) {background: linear-gradient(90deg, #7c3aed, #a855f7);}
+[data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(3) {background: linear-gradient(90deg, #db2777, #ec4899);}
+[data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(4) {background: linear-gradient(90deg, #16a34a, #22c55e);}
+[data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(5) {background: linear-gradient(90deg, #ea580c, #f59e0b);}
+[data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(6) {background: linear-gradient(90deg, #0d9488, #14b8a6);}
+[data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(7) {background: linear-gradient(90deg, #dc2626, #f43f5e);}
+[data-testid="stSidebar"] .stButton button {background: linear-gradient(90deg, #f43f5e, #fb923c); color: #fff;
+    border: none; border-radius: 10px; font-weight: 700; width: 100%;}
+/* ---------- Buttons & tables ---------- */
+.stButton button[kind="primary"], [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"],
+[data-testid="stDownloadButton"] button {background: linear-gradient(90deg, #4f46e5, #9333ea); border: none; color: #fff; font-weight: 700;}
+[data-testid="stDataFrame"] {border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.06);}
+[data-testid="stExpander"] {border-radius: 12px; border: 1px solid #e9d5ff;}
 </style>
 """, unsafe_allow_html=True)
 
 
-def kpi(col, label, value, cls=""):
-    col.markdown(f'<div class="kpi {cls}"><div class="l">{label}</div><div class="v">{value}</div></div>',
-                 unsafe_allow_html=True)
+def kpi(col, label, value, cls="blue", icon=""):
+    col.markdown(f'<div class="kpi {cls}"><div class="i">{icon}</div><div class="l">{label}</div>'
+                 f'<div class="v">{value}</div></div>', unsafe_allow_html=True)
+
+
+def hero(title, sub=""):
+    st.markdown(f'<div class="hero"><h2>{title}</h2><p>{sub}</p></div>', unsafe_allow_html=True)
+
+
+def sec(text_):
+    st.markdown(f'<div class="sec">{text_}</div>', unsafe_allow_html=True)
 
 
 # ------------------------------------------------------------------
@@ -311,27 +367,29 @@ def show_table(df, cols=None):
 # DASHBOARD
 # ------------------------------------------------------------------
 if page == "📊 Dashboard":
-    st.title("📊 Dashboard")
+    hero("📊 Dashboard", f"Aaj ki tareekh: {date.today().strftime('%d %B %Y')} · Saari properties ka hisaab ek nazar mein")
     act = summ[summ["active"] == 1] if not summ.empty else summ
     c = st.columns(4)
-    kpi(c[0], "Total Properties", len(props))
-    kpi(c[1], "Active Tenants", len(act))
-    kpi(c[2], "Monthly Rent (Active)", inr(act["monthly_rent"].sum() if not act.empty else 0))
+    kpi(c[0], "Total Properties", len(props), "blue", "🏢")
+    kpi(c[1], "Active Tenants", len(act), "purple", "👥")
+    kpi(c[2], "Monthly Rent (Active)", inr(act["monthly_rent"].sum() if not act.empty else 0), "teal", "📅")
     vacant = len(props) - (act["property_id"].nunique() if not act.empty else 0)
-    kpi(c[3], "Vacant Properties", vacant)
+    kpi(c[3], "Vacant Properties", vacant, "orange", "🔑")
     st.write("")
     c = st.columns(3)
-    kpi(c[0], "Total Rent Due", inr(summ["rent_due"].sum() if not summ.empty else 0))
-    kpi(c[1], "Total Received", inr(summ["received"].sum() if not summ.empty else 0), "green")
-    kpi(c[2], "Total Balance (Baki)", inr(summ["balance"].sum() if not summ.empty else 0), "red")
+    kpi(c[0], "Total Rent Due", inr(summ["rent_due"].sum() if not summ.empty else 0), "indigo", "🧾")
+    kpi(c[1], "Total Received", inr(summ["received"].sum() if not summ.empty else 0), "green", "✅")
+    kpi(c[2], "Total Balance (Baki)", inr(summ["balance"].sum() if not summ.empty else 0), "red", "⏳")
 
     # this month collection
     m0 = date.today().replace(day=1).isoformat()
     tm = q("SELECT COALESCE(SUM(amount),0) AS s FROM payments WHERE pay_date >= :d", {"d": m0}).iloc[0]["s"]
     st.write("")
-    st.info(f"Is mahine ({date.today().strftime('%B %Y')}) mein ab tak received: **{inr(tm)}**")
+    st.markdown(f'''<div style="background:linear-gradient(90deg,#fef3c7,#fce7f3,#e0e7ff);border-radius:14px;
+        padding:14px 18px;font-size:16px;border:1px solid #f5d0fe">💵 Is mahine (<b>{date.today().strftime('%B %Y')}</b>)
+        mein ab tak received: <b style="color:#7c3aed;font-size:20px">{inr(tm)}</b></div>''', unsafe_allow_html=True)
 
-    st.subheader("⚠️ Jinka balance baki hai")
+    sec("⚠️ Jinka balance baki hai")
     if summ.empty:
         st.write("Abhi koi tenant nahi hai. Pehle Property aur Tenant add karein.")
     else:
@@ -341,7 +399,7 @@ if page == "📊 Dashboard":
         else:
             show_table(due, ["property_name", "ptype", "name", "mobile", "monthly_rent", "rent_due", "received", "balance", "last_paid"])
 
-    st.subheader("🏢 Property wise summary")
+    sec("🏢 Property wise summary")
     if not props.empty:
         ps = props.rename(columns={"id": "pid"})
         if not summ.empty:
@@ -361,7 +419,7 @@ if page == "📊 Dashboard":
 # PROPERTY WISE
 # ------------------------------------------------------------------
 elif page == "🏢 Property Wise":
-    st.title("🏢 Property Wise Details")
+    hero("🏢 Property Wise Details", "Har property ke tenant, rent aur baki")
     if props.empty:
         st.warning("Koi property nahi hai. '➕ Property Add / Edit' se add karein.")
     else:
@@ -387,10 +445,10 @@ elif page == "🏢 Property Wise":
                     st.write("Is property par koi tenant nahi hai.")
                 else:
                     c = st.columns(4)
-                    kpi(c[0], "Monthly Rent", inr(act["monthly_rent"].sum() if not act.empty else 0))
-                    kpi(c[1], "Total Due", inr(ts["rent_due"].sum()))
-                    kpi(c[2], "Received", inr(ts["received"].sum()), "green")
-                    kpi(c[3], "Balance", inr(bal), "red")
+                    kpi(c[0], "Monthly Rent", inr(act["monthly_rent"].sum() if not act.empty else 0), "teal", "📅")
+                    kpi(c[1], "Total Due", inr(ts["rent_due"].sum()), "indigo", "🧾")
+                    kpi(c[2], "Received", inr(ts["received"].sum()), "green", "✅")
+                    kpi(c[3], "Balance", inr(bal), "red", "⏳")
                     st.write("")
                     show_table(ts, ["name", "mobile", "monthly_rent", "start_date", "months", "rent_due", "received", "balance", "last_paid", "status"])
                     tids = tuple(ts["id"].tolist())
@@ -409,7 +467,7 @@ elif page == "🏢 Property Wise":
 # TENANT WISE
 # ------------------------------------------------------------------
 elif page == "👤 Tenant Wise":
-    st.title("👤 Tenant Wise Details")
+    hero("👤 Tenant Wise Details", "Har tenant ka poora hisaab aur ledger")
     if summ.empty:
         st.warning("Koi tenant nahi hai. '➕ Tenant Add / Edit' se add karein.")
     else:
@@ -427,7 +485,7 @@ elif page == "👤 Tenant Wise":
         show_table(ts)
 
         st.markdown("---")
-        st.subheader("📒 Tenant Ledger (poori detail)")
+        sec("📒 Tenant Ledger (poori detail)")
         opts = {f"{r.name} — {r.property_name} ({r.mobile or ''})": r.id for r in summ.itertuples()}
         sel = st.selectbox("Tenant chunein", list(opts.keys()))
         tid = opts[sel]
@@ -439,9 +497,9 @@ elif page == "👤 Tenant Wise":
         &nbsp; | &nbsp; Start: <b>{r['start_date'] or '-'}</b>{(' &nbsp; | &nbsp; End: <b>' + str(r['end_date']) + '</b>') if r['end_date'] else ''}
         </div>""", unsafe_allow_html=True)
         c = st.columns(3)
-        kpi(c[0], "Total Rent Due", inr(r["rent_due"]))
-        kpi(c[1], "Amount Received", inr(r["received"]), "green")
-        kpi(c[2], "Balance", inr(r["balance"]), "red")
+        kpi(c[0], "Total Rent Due", inr(r["rent_due"]), "indigo", "🧾")
+        kpi(c[1], "Amount Received", inr(r["received"]), "green", "✅")
+        kpi(c[2], "Balance", inr(r["balance"]), "red", "⏳")
         st.write("")
         led = tenant_ledger(tid)
         if not led.empty:
@@ -460,7 +518,7 @@ elif page == "👤 Tenant Wise":
 # RENT RECEIVE
 # ------------------------------------------------------------------
 elif page == "💰 Rent Receive":
-    st.title("💰 Rent Receive (Payment Entry)")
+    hero("💰 Rent Receive", "Payment entry karein")
     active = summ[summ["active"] == 1] if not summ.empty else summ
     if active.empty:
         st.warning("Koi active tenant nahi hai.")
@@ -486,7 +544,7 @@ elif page == "💰 Rent Receive":
                     st.success(f"{inr(amt)} save ho gaya ✅")
                     st.rerun()
 
-    st.subheader("Recent payments")
+    sec("🧾 Recent payments")
     rp = q("""SELECT pm.id, pm.pay_date AS "Date", t.name AS "Tenant", p.name AS "Property",
               pm.amount AS "Amount", pm.mode AS "Mode", pm.for_month AS "For Month", pm.note AS "Note"
               FROM payments pm JOIN tenants t ON t.id=pm.tenant_id LEFT JOIN properties p ON p.id=t.property_id
@@ -508,7 +566,7 @@ elif page == "💰 Rent Receive":
 # PROPERTY ADD / EDIT
 # ------------------------------------------------------------------
 elif page == "➕ Property Add / Edit":
-    st.title("➕ Property Add / Edit")
+    hero("➕ Property Add / Edit", "Nayi property jodein ya badlein")
     tab1, tab2 = st.tabs(["Nayi Property", "Edit / Delete"])
     with tab1:
         with st.form("addp", clear_on_submit=True):
@@ -555,7 +613,7 @@ elif page == "➕ Property Add / Edit":
 # TENANT ADD / EDIT
 # ------------------------------------------------------------------
 elif page == "➕ Tenant Add / Edit":
-    st.title("➕ Tenant Add / Edit")
+    hero("➕ Tenant Add / Edit", "Naya tenant jodein, badlein ya vacate karein")
     if props.empty:
         st.warning("Pehle property add karein.")
         st.stop()
@@ -629,8 +687,8 @@ elif page == "➕ Tenant Add / Edit":
 # REPORTS
 # ------------------------------------------------------------------
 elif page == "📑 Reports & Export":
-    st.title("📑 Reports & Export")
-    st.subheader("Date wise collection report")
+    hero("📑 Reports & Export", "Collection report aur Excel download")
+    sec("📅 Date wise collection report")
     c1, c2 = st.columns(2)
     d1 = c1.date_input("From", value=date.today().replace(day=1), format="DD/MM/YYYY")
     d2 = c2.date_input("To", value=date.today(), format="DD/MM/YYYY")
@@ -647,7 +705,7 @@ elif page == "📑 Reports & Export":
                      column_config={"Amount": st.column_config.NumberColumn(format="₹%.0f")})
 
     st.markdown("---")
-    st.subheader("⬇️ Poora data Excel mein")
+    sec("⬇️ Poora data Excel mein")
     if summ.empty:
         st.write("Export ke liye data nahi hai.")
     else:
