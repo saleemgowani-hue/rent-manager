@@ -14,6 +14,7 @@ Features:
 """
 
 import io
+from pathlib import Path
 from urllib.parse import quote
 from datetime import date, datetime
 
@@ -372,6 +373,13 @@ st.sidebar.caption("Database: " + ("☁️ Cloud (PostgreSQL)" if IS_PG else "�
 if st.sidebar.button("Logout"):
     st.session_state.ok = False
     st.rerun()
+
+_BAT = Path(__file__).parent / "SN_Rent_Manager_Desktop_Icon.bat"
+if _BAT.exists():
+    st.sidebar.markdown("---")
+    st.sidebar.download_button("🖥️ Desktop Icon (Windows)", _BAT.read_bytes(),
+                               file_name="SN_Rent_Manager_Desktop_Icon.bat", mime="application/octet-stream")
+    st.sidebar.caption("Download karke file par double-click karein. Laptop ke Desktop par app ka icon ban jayega.")
 st.sidebar.markdown('<div class="footer">SN Softech Solutions<br>Smart Software Solutions for Growing Businesses<br>📞 9993199719</div>',
                     unsafe_allow_html=True)
 

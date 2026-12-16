@@ -27,3 +27,8 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 Default password: `admin123` (secrets mein APP_PASSWORD set karke badlein)
+
+## Desktop Icon (Windows laptop)
+App mein login karke side menu se **🖥️ Desktop Icon (Windows)** button dabayein, ya repo se `SN_Rent_Manager_Desktop_Icon.bat` download karein.
+File par double-click karein. Laptop ke Desktop aur Start Menu mein "SN Rent Manager" icon ban jayega. Icon dabane par app Chrome/Edge ki alag window mein khulega.
+Agar Windows "Windows protected your PC" dikhaye, to **More info** → **Run anyway** dabayein.
