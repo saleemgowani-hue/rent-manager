@@ -92,6 +92,25 @@ def init_db():
                 note TEXT,
                 created_at TEXT
             )"""))
+        c.execute(text(f"""
+            CREATE TABLE IF NOT EXISTS electric_bills (
+                id {PK},
+                property_id INTEGER NOT NULL,
+                tenant_id INTEGER,
+                bill_month TEXT,
+                reading_date TEXT,
+                meter_no TEXT,
+                prev_reading REAL DEFAULT 0,
+                curr_reading REAL DEFAULT 0,
+                units REAL DEFAULT 0,
+                rate REAL DEFAULT 0,
+                fixed_charge REAL DEFAULT 0,
+                other_charge REAL DEFAULT 0,
+                bill_amount REAL DEFAULT 0,
+                charge_to_tenant INTEGER DEFAULT 1,
+                note TEXT,
+                created_at TEXT
+            )"""))
 
 
 def q(sql, params=None):
@@ -157,7 +176,12 @@ def tenant_summary():
         months_between(r.start_date, r.end_date if (not r.active and r.end_date) else None)
         for r in t.itertuples()
     ]
-    t["rent_due"] = t["months"] * t["monthly_rent"].fillna(0) + t["opening_balance"].fillna(0)
+    t["rent_only"] = t["months"] * t["monthly_rent"].fillna(0) + t["opening_balance"].fillna(0)
+    eb = q("""SELECT tenant_id, SUM(bill_amount) AS electric FROM electric_bills
+              WHERE charge_to_tenant = 1 AND tenant_id IS NOT NULL GROUP BY tenant_id""")
+    t = t.merge(eb.rename(columns={"tenant_id": "_etid"}), left_on="id", right_on="_etid", how="left").drop(columns="_etid")
+    t["electric"] = t["electric"].fillna(0.0)
+    t["rent_due"] = t["rent_only"] + t["electric"]
     t["balance"] = t["rent_due"] - t["received"]
     t["status"] = t["active"].map({1: "Active", 0: "Vacated"}).fillna("Active")
     return t
@@ -172,14 +196,14 @@ def tenant_ledger(tid):
     rows = []
     if float(r.opening_balance or 0):
         rows.append({"Date": pd.to_datetime(r.start_date).date() if r.start_date else date.today(),
-                     "Particulars": "Opening Balance (purana baki)", "Rent Due": float(r.opening_balance), "Received": 0.0})
+                     "Particulars": "Opening Balance (purana baki)", "Due": float(r.opening_balance), "Received": 0.0})
     if r.start_date:
         s = pd.to_datetime(r.start_date)
         n = months_between(r.start_date, r.end_date if (not r.active and r.end_date) else None)
         for i in range(n):
             m = (s + pd.DateOffset(months=i))
             rows.append({"Date": m.date(), "Particulars": f"Rent - {m.strftime('%b %Y')}",
-                         "Rent Due": float(r.monthly_rent or 0), "Received": 0.0})
+                         "Due": float(r.monthly_rent or 0), "Received": 0.0})
     pay = q("SELECT * FROM payments WHERE tenant_id=:i", {"i": tid})
     for p in pay.itertuples():
         part = f"Received ({p.mode})"
@@ -188,13 +212,18 @@ def tenant_ledger(tid):
         if p.note:
             part += f" - {p.note}"
         rows.append({"Date": pd.to_datetime(p.pay_date).date(), "Particulars": part,
-                     "Rent Due": 0.0, "Received": float(p.amount or 0)})
+                     "Due": 0.0, "Received": float(p.amount or 0)})
+    eb = q("SELECT * FROM electric_bills WHERE tenant_id=:i AND charge_to_tenant=1", {"i": tid})
+    for b in eb.itertuples():
+        rows.append({"Date": pd.to_datetime(b.reading_date).date() if b.reading_date else date.today(),
+                     "Particulars": f"⚡ Bijli Bill {b.bill_month or ''} ({b.prev_reading:g} → {b.curr_reading:g} = {b.units:g} units)",
+                     "Due": float(b.bill_amount or 0), "Received": 0.0})
     df = pd.DataFrame(rows)
     if df.empty:
         return df
     df["_o"] = df["Received"].gt(0).astype(int)
     df = df.sort_values(["Date", "_o"]).drop(columns="_o").reset_index(drop=True)
-    df["Balance"] = (df["Rent Due"] - df["Received"]).cumsum()
+    df["Balance"] = (df["Due"] - df["Received"]).cumsum()
     return df
 
 
@@ -263,6 +292,7 @@ st.markdown("""
 [data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(5) {background: linear-gradient(90deg, #ea580c, #f59e0b);}
 [data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(6) {background: linear-gradient(90deg, #0d9488, #14b8a6);}
 [data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(7) {background: linear-gradient(90deg, #dc2626, #f43f5e);}
+[data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(8) {background: linear-gradient(90deg, #ca8a04, #eab308);}
 [data-testid="stSidebar"] .stButton button {background: linear-gradient(90deg, #f43f5e, #fb923c); color: #fff;
     border: none; border-radius: 10px; font-weight: 700; width: 100%;}
 /* ---------- Buttons & tables ---------- */
@@ -332,6 +362,7 @@ page = st.sidebar.radio("Menu", [
     "🏢 Property Wise",
     "👤 Tenant Wise",
     "💰 Rent Receive",
+    "⚡ Bijli Bill",
     "➕ Property Add / Edit",
     "➕ Tenant Add / Edit",
     "📑 Reports & Export",
@@ -347,10 +378,31 @@ st.sidebar.markdown('<div class="footer">SN Softech Solutions<br>Smart Software 
 props = q("SELECT * FROM properties ORDER BY name")
 summ = tenant_summary()
 
+def electric_table(pid=None):
+    sql = """SELECT e.id, p.name AS "Property", e.bill_month AS "Month", e.reading_date AS "Reading Date",
+             e.meter_no AS "Meter No", t.name AS "Tenant", e.prev_reading AS "Last Reading",
+             e.curr_reading AS "Current Reading", e.units AS "Units", e.rate AS "Rate/Unit",
+             e.fixed_charge AS "Fixed Charge", e.other_charge AS "Other Charge", e.bill_amount AS "Bill Amount",
+             CASE WHEN e.charge_to_tenant = 1 THEN 'Tenant se' ELSE 'Owner' END AS "Kaun Bharega", e.note AS "Note"
+             FROM electric_bills e LEFT JOIN properties p ON p.id = e.property_id
+             LEFT JOIN tenants t ON t.id = e.tenant_id"""
+    if pid is not None:
+        return q(sql + " WHERE e.property_id = :p ORDER BY e.reading_date DESC, e.id DESC", {"p": int(pid)})
+    return q(sql + " ORDER BY e.reading_date DESC, e.id DESC")
+
+
+def show_electric(df):
+    d = df.drop(columns=["id"], errors="ignore")
+    cfg = {c: st.column_config.NumberColumn(c, format="₹%.2f") for c in ["Rate/Unit"]}
+    cfg.update({c: st.column_config.NumberColumn(c, format="₹%.0f") for c in ["Fixed Charge", "Other Charge", "Bill Amount"]})
+    st.dataframe(d, width="stretch", hide_index=True, column_config=cfg)
+
+
 DISPLAY_COLS = {
     "property_name": "Property", "ptype": "Type", "address": "Address", "name": "Tenant",
     "mobile": "Mobile", "monthly_rent": "Monthly Rent", "start_date": "Start Date",
-    "months": "Months", "rent_due": "Total Rent Due", "received": "Amount Received",
+    "months": "Months", "rent_only": "Rent Due", "electric": "Bijli Bill", "rent_due": "Total Due",
+    "received": "Amount Received",
     "balance": "Balance", "last_paid": "Last Paid", "status": "Status",
 }
 
@@ -358,7 +410,8 @@ DISPLAY_COLS = {
 def show_table(df, cols=None):
     cols = cols or list(DISPLAY_COLS.keys())
     d = df[[c for c in cols if c in df.columns]].rename(columns=DISPLAY_COLS)
-    money = ["Monthly Rent", "Total Rent Due", "Amount Received", "Balance", "Rent Due", "Received", "Deposit"]
+    money = ["Monthly Rent", "Total Rent Due", "Total Due", "Bijli Bill", "Amount Received", "Balance", "Rent Due",
+             "Received", "Deposit", "Bill Amount"]
     cfg = {c: st.column_config.NumberColumn(c, format="₹%.0f") for c in money if c in d.columns}
     st.dataframe(d, width="stretch", hide_index=True, column_config=cfg)
 
@@ -376,8 +429,9 @@ if page == "📊 Dashboard":
     vacant = len(props) - (act["property_id"].nunique() if not act.empty else 0)
     kpi(c[3], "Vacant Properties", vacant, "orange", "🔑")
     st.write("")
-    c = st.columns(3)
-    kpi(c[0], "Total Rent Due", inr(summ["rent_due"].sum() if not summ.empty else 0), "indigo", "🧾")
+    c = st.columns(4)
+    kpi(c[3], "Bijli Bill (tenant se)", inr(summ["electric"].sum() if not summ.empty else 0), "orange", "⚡")
+    kpi(c[0], "Total Due (Rent + Bijli)", inr(summ["rent_due"].sum() if not summ.empty else 0), "indigo", "🧾")
     kpi(c[1], "Total Received", inr(summ["received"].sum() if not summ.empty else 0), "green", "✅")
     kpi(c[2], "Total Balance (Baki)", inr(summ["balance"].sum() if not summ.empty else 0), "red", "⏳")
 
@@ -397,7 +451,7 @@ if page == "📊 Dashboard":
         if due.empty:
             st.success("Sabka rent clear hai 👍")
         else:
-            show_table(due, ["property_name", "ptype", "name", "mobile", "monthly_rent", "rent_due", "received", "balance", "last_paid"])
+            show_table(due, ["property_name", "ptype", "name", "mobile", "monthly_rent", "rent_only", "electric", "rent_due", "received", "balance", "last_paid"])
 
     sec("🏢 Property wise summary")
     if not props.empty:
@@ -450,7 +504,7 @@ elif page == "🏢 Property Wise":
                     kpi(c[2], "Received", inr(ts["received"].sum()), "green", "✅")
                     kpi(c[3], "Balance", inr(bal), "red", "⏳")
                     st.write("")
-                    show_table(ts, ["name", "mobile", "monthly_rent", "start_date", "months", "rent_due", "received", "balance", "last_paid", "status"])
+                    show_table(ts, ["name", "mobile", "monthly_rent", "start_date", "months", "rent_only", "electric", "rent_due", "received", "balance", "last_paid", "status"])
                     tids = tuple(ts["id"].tolist())
                     ph = ",".join(f":t{i}" for i in range(len(tids)))
                     pays = q(f"""SELECT pm.pay_date AS "Date", t.name AS "Tenant", pm.amount AS "Amount",
@@ -462,6 +516,10 @@ elif page == "🏢 Property Wise":
                         st.markdown("**Payment history**")
                         st.dataframe(pays, width="stretch", hide_index=True,
                                      column_config={"Amount": st.column_config.NumberColumn(format="₹%.0f")})
+                eb = electric_table(p.id)
+                if not eb.empty:
+                    st.markdown("**⚡ Bijli Bill history**")
+                    show_electric(eb)
 
 # ------------------------------------------------------------------
 # TENANT WISE
@@ -497,18 +555,20 @@ elif page == "👤 Tenant Wise":
         &nbsp; | &nbsp; Start: <b>{r['start_date'] or '-'}</b>{(' &nbsp; | &nbsp; End: <b>' + str(r['end_date']) + '</b>') if r['end_date'] else ''}
         </div>""", unsafe_allow_html=True)
         c = st.columns(3)
-        kpi(c[0], "Total Rent Due", inr(r["rent_due"]), "indigo", "🧾")
-        kpi(c[1], "Amount Received", inr(r["received"]), "green", "✅")
-        kpi(c[2], "Balance", inr(r["balance"]), "red", "⏳")
+        c = st.columns(4)
+        kpi(c[0], "Rent Due", inr(r["rent_only"]), "indigo", "🧾")
+        kpi(c[1], "Bijli Bill", inr(r["electric"]), "orange", "⚡")
+        kpi(c[2], "Amount Received", inr(r["received"]), "green", "✅")
+        kpi(c[3], "Balance", inr(r["balance"]), "red", "⏳")
         st.write("")
         led = tenant_ledger(tid)
         if not led.empty:
             st.dataframe(led, width="stretch", hide_index=True, column_config={
-                c: st.column_config.NumberColumn(c, format="₹%.0f") for c in ["Rent Due", "Received", "Balance"]})
+                c: st.column_config.NumberColumn(c, format="₹%.0f") for c in ["Due", "Received", "Balance"]})
             st.download_button("⬇️ Ledger Excel download", to_excel({"Ledger": led}),
                                file_name=f"Ledger_{r['name'].replace(' ', '_')}.xlsx")
         if r["mobile"] and r["balance"] > 0:
-            msg = (f"Namaste {r['name']} ji, {r['property_name']} ka rent baki {inr(r['balance'])} hai. "
+            msg = (f"Namaste {r['name']} ji, {r['property_name']} ka rent/bijli baki {inr(r['balance'])} hai. "
                    f"Kripya jald jama karein. Dhanyavad.")
             mob = "".join(ch for ch in str(r["mobile"]) if ch.isdigit())[-10:]
             st.link_button("📲 WhatsApp reminder bhejein",
@@ -563,6 +623,165 @@ elif page == "💰 Rent Receive":
                 st.rerun()
 
 # ------------------------------------------------------------------
+# BIJLI BILL (ELECTRIC)
+# ------------------------------------------------------------------
+elif page == "⚡ Bijli Bill":
+    hero("⚡ Bijli Bill", "Property wise meter reading, units aur bill amount")
+    if props.empty:
+        st.warning("Pehle property add karein.")
+        st.stop()
+    tab1, tab2, tab3 = st.tabs(["➕ Nayi Reading / Bill", "📋 Property wise Bills", "✏️ Edit / Delete"])
+
+    with tab1:
+        popts = {f"{r.name} ({r.ptype})": r.id for r in props.itertuples()}
+        if st.session_state.get("eb_msg"):
+            st.success(st.session_state.pop("eb_msg"))
+        psel = st.selectbox("Property", list(popts.keys()), key="eb_prop")
+        pid = int(popts[psel])
+        last = q("""SELECT * FROM electric_bills WHERE property_id=:p
+                    ORDER BY reading_date DESC, id DESC LIMIT 1""", {"p": pid})
+        lr = last.iloc[0] if not last.empty else None
+        if lr is not None:
+            st.markdown(f"""<div class="card">⚡ Pichhli reading: <b>{lr['curr_reading']:g}</b>
+            ({lr['bill_month'] or ''}, {lr['reading_date'] or ''}) &nbsp;|&nbsp; Pichhla bill: <b>{inr(lr['bill_amount'])}</b>
+            ({lr['units']:g} units @ ₹{lr['rate']:g})</div>""", unsafe_allow_html=True)
+        else:
+            st.info("Is property ki pehli reading hai. Last meter reading khud bhar dein.")
+
+        # tenant options for this property
+        pt = summ[(summ["property_id"] == pid)] if not summ.empty else pd.DataFrame()
+        topts = {"— Koi nahi (owner khud bharega) —": None}
+        if not pt.empty:
+            for r in pt.sort_values("active", ascending=False).itertuples():
+                topts[f"{r.name} ({r.status})"] = int(r.id)
+        tdefault = 1 if len(topts) > 1 else 0
+
+        c1, c2, c3 = st.columns(3)
+        today = date.today()
+        bmonth = c1.text_input("Bill Month", value=today.strftime("%b %Y"), key=f"eb_m_{pid}")
+        rdate = c2.date_input("Reading Date", value=today, format="DD/MM/YYYY", key=f"eb_d_{pid}")
+        meter = c3.text_input("Meter No.", value=(lr["meter_no"] or "") if lr is not None else "", key=f"eb_mn_{pid}")
+
+        c1, c2, c3 = st.columns(3)
+        prev = c1.number_input("Last Meter Reading", min_value=0.0, step=1.0,
+                               value=float(lr["curr_reading"]) if lr is not None else 0.0, key=f"eb_p_{pid}")
+        curr = c2.number_input("Current Meter Reading", min_value=0.0, step=1.0, value=None,
+                               placeholder="Abhi ki reading", key=f"eb_c_{pid}")
+        rate = c3.number_input("Rate per Unit (₹)", min_value=0.0, step=0.5,
+                               value=float(lr["rate"]) if lr is not None else 8.0, key=f"eb_r_{pid}")
+        c1, c2, c3 = st.columns(3)
+        fixed = c1.number_input("Fixed Charge (₹)", min_value=0.0, step=10.0,
+                                value=float(lr["fixed_charge"]) if lr is not None else 0.0, key=f"eb_f_{pid}")
+        other = c2.number_input("Other Charge / Tax (₹)", min_value=0.0, step=10.0, value=0.0, key=f"eb_o_{pid}")
+        tsel = c3.selectbox("Tenant (kiske hisaab mein judega)", list(topts.keys()), index=tdefault, key=f"eb_t_{pid}")
+
+        units = max((curr or 0) - prev, 0) if curr is not None else 0
+        calc = round(units * rate + fixed + other, 2)
+        manual = st.checkbox("Bill amount khud likhna hai (MSEB/actual bill ke hisaab se)", key=f"eb_man_{pid}")
+        amount = st.number_input("Bill Amount (₹)", min_value=0.0, step=10.0, value=calc, key=f"eb_a_{pid}_{calc}") if manual else calc
+        charge = st.checkbox("Ye bill tenant ke baki (balance) mein jodein", value=topts[tsel] is not None,
+                             disabled=topts[tsel] is None, key=f"eb_ch_{pid}_{tsel}")
+        note = st.text_input("Note (optional)", key=f"eb_n_{pid}")
+
+        c = st.columns(3)
+        kpi(c[0], "Total Consumption", f"{units:g} units", "blue", "🔌")
+        kpi(c[1], "Rate", f"₹{rate:g} / unit", "purple", "💡")
+        kpi(c[2], "Bill Amount", inr(amount), "orange", "⚡")
+        st.write("")
+        if curr is not None and curr < prev:
+            st.error("Current reading, last reading se kam nahi ho sakti.")
+        if st.button("💾 Save Bijli Bill", type="primary", key="eb_save"):
+            if curr is None:
+                st.error("Current meter reading bharein.")
+            elif curr < prev:
+                st.error("Current reading, last reading se kam hai. Check karein.")
+            else:
+                run("""INSERT INTO electric_bills (property_id, tenant_id, bill_month, reading_date, meter_no, prev_reading,
+                       curr_reading, units, rate, fixed_charge, other_charge, bill_amount, charge_to_tenant, note, created_at)
+                       VALUES (:p,:t,:m,:d,:mn,:pr,:cu,:u,:r,:f,:o,:a,:ch,:n,:c)""",
+                    {"p": pid, "t": topts[tsel], "m": bmonth, "d": rdate.isoformat(), "mn": meter, "pr": prev, "cu": curr,
+                     "u": units, "r": rate, "f": fixed, "o": other, "a": amount,
+                     "ch": 1 if (charge and topts[tsel] is not None) else 0, "n": note,
+                     "c": datetime.now().isoformat(timespec="seconds")})
+                for k in [k for k in st.session_state.keys() if str(k).startswith("eb_") and k != "eb_prop"]:
+                    del st.session_state[k]
+                st.session_state["eb_msg"] = f"Bijli bill save ho gaya ✅  {units:g} units = {inr(amount)}"
+                st.rerun()
+
+    with tab2:
+        allb = electric_table()
+        if allb.empty:
+            st.write("Abhi koi bijli bill nahi hai.")
+        else:
+            c = st.columns(3)
+            kpi(c[0], "Total Bills", len(allb), "blue", "🧾")
+            kpi(c[1], "Total Units", f"{allb['Units'].sum():g}", "purple", "🔌")
+            kpi(c[2], "Total Bill Amount", inr(allb["Bill Amount"].sum()), "orange", "⚡")
+            st.write("")
+            sec("🏢 Property wise summary")
+            ps = allb.groupby("Property").agg(Bills=("id", "count"), Units=("Units", "sum"),
+                                              Amount=("Bill Amount", "sum"),
+                                              Last_Reading=("Current Reading", "first")).reset_index()
+            ps = ps.rename(columns={"Amount": "Bill Amount", "Last_Reading": "Latest Reading"})
+            st.dataframe(ps, width="stretch", hide_index=True,
+                         column_config={"Bill Amount": st.column_config.NumberColumn(format="₹%.0f")})
+            sec("📋 Saare bills")
+            pf = st.selectbox("Property filter", ["All"] + sorted(allb["Property"].dropna().unique().tolist()), key="eb_pf")
+            show_electric(allb if pf == "All" else allb[allb["Property"] == pf])
+            st.download_button("⬇️ Bijli Bills Excel", to_excel({"Bijli Bills": allb.drop(columns="id")}),
+                               file_name=f"Bijli_Bills_{date.today().isoformat()}.xlsx")
+
+    with tab3:
+        allb = electric_table()
+        if allb.empty:
+            st.write("Abhi koi bijli bill nahi hai.")
+        else:
+            bopts = {f"#{r['id']} | {r['Property']} | {r['Month']} | {r['Last Reading']:g}→{r['Current Reading']:g} | "
+                     f"{inr(r['Bill Amount'])}": int(r["id"]) for _, r in allb.iterrows()}
+            bs = st.selectbox("Bill chunein", list(bopts.keys()), key="eb_es")
+            b = q("SELECT * FROM electric_bills WHERE id=:i", {"i": bopts[bs]}).iloc[0]
+            bid = int(b["id"])
+            c1, c2, c3 = st.columns(3)
+            em = c1.text_input("Bill Month", b["bill_month"] or "", key=f"ee_m_{bid}")
+            ed = c2.date_input("Reading Date", value=pd.to_datetime(b["reading_date"]).date() if b["reading_date"] else date.today(),
+                               format="DD/MM/YYYY", key=f"ee_d_{bid}")
+            emn = c3.text_input("Meter No.", b["meter_no"] or "", key=f"ee_mn_{bid}")
+            c1, c2, c3 = st.columns(3)
+            ep = c1.number_input("Last Reading", min_value=0.0, value=float(b["prev_reading"] or 0), key=f"ee_p_{bid}")
+            ec = c2.number_input("Current Reading", min_value=0.0, value=float(b["curr_reading"] or 0), key=f"ee_c_{bid}")
+            er = c3.number_input("Rate per Unit", min_value=0.0, value=float(b["rate"] or 0), step=0.5, key=f"ee_r_{bid}")
+            c1, c2, c3 = st.columns(3)
+            ef = c1.number_input("Fixed Charge", min_value=0.0, value=float(b["fixed_charge"] or 0), key=f"ee_f_{bid}")
+            eo = c2.number_input("Other Charge", min_value=0.0, value=float(b["other_charge"] or 0), key=f"ee_o_{bid}")
+            eu = max(ec - ep, 0)
+            ecalc = round(eu * er + ef + eo, 2)
+            ea = c3.number_input("Bill Amount", min_value=0.0, value=float(b["bill_amount"] or 0), key=f"ee_a_{bid}",
+                                 help=f"Calculation se: {inr(ecalc)} ({eu:g} units)")
+            ech = st.checkbox("Tenant ke baki mein jodein", value=bool(b["charge_to_tenant"]),
+                              disabled=b["tenant_id"] is None or pd.isna(b["tenant_id"]), key=f"ee_ch_{bid}")
+            en = st.text_input("Note", b["note"] or "", key=f"ee_n_{bid}")
+            st.caption(f"Readings ke hisaab se: {eu:g} units × ₹{er:g} + charges = {inr(ecalc)}")
+            cc1, cc2, cc3 = st.columns(3)
+            if cc1.button("🔄 Amount ko calculation se bharo", key=f"ee_rc_{bid}"):
+                st.session_state[f"ee_a_{bid}"] = ecalc
+                st.rerun()
+            if cc2.button("💾 Update", type="primary", key=f"ee_up_{bid}"):
+                if ec < ep:
+                    st.error("Current reading, last reading se kam hai.")
+                else:
+                    run("""UPDATE electric_bills SET bill_month=:m, reading_date=:d, meter_no=:mn, prev_reading=:p,
+                           curr_reading=:c, units=:u, rate=:r, fixed_charge=:f, other_charge=:o, bill_amount=:a,
+                           charge_to_tenant=:ch, note=:n WHERE id=:i""",
+                        {"m": em, "d": ed.isoformat(), "mn": emn, "p": ep, "c": ec, "u": eu, "r": er, "f": ef, "o": eo,
+                         "a": ea, "ch": 1 if ech else 0, "n": en, "i": bid})
+                    st.success("Update ho gaya ✅")
+                    st.rerun()
+            if cc3.button("🗑️ Delete", key=f"ee_del_{bid}"):
+                run("DELETE FROM electric_bills WHERE id=:i", {"i": bid})
+                st.success("Delete ho gaya")
+                st.rerun()
+
+# ------------------------------------------------------------------
 # PROPERTY ADD / EDIT
 # ------------------------------------------------------------------
 elif page == "➕ Property Add / Edit":
@@ -605,6 +824,7 @@ elif page == "➕ Property Add / Edit":
             if has_t:
                 st.caption("Is property par tenant hain, isliye delete nahi ho sakti.")
             elif st.button("🗑️ Delete Property"):
+                run("DELETE FROM electric_bills WHERE property_id=:i", {"i": int(p["id"])})
                 run("DELETE FROM properties WHERE id=:i", {"i": int(p["id"])})
                 st.success("Delete ho gayi")
                 st.rerun()
@@ -679,6 +899,7 @@ elif page == "➕ Tenant Add / Edit":
                 if st.checkbox("Haan, mujhe pakka delete karna hai"):
                     if st.button("Delete Tenant"):
                         run("DELETE FROM payments WHERE tenant_id=:i", {"i": int(t["id"])})
+                        run("UPDATE electric_bills SET tenant_id=NULL, charge_to_tenant=0 WHERE tenant_id=:i", {"i": int(t["id"])})
                         run("DELETE FROM tenants WHERE id=:i", {"i": int(t["id"])})
                         st.success("Delete ho gaya")
                         st.rerun()
@@ -720,6 +941,7 @@ elif page == "📑 Reports & Export":
                     ORDER BY pm.pay_date""")
         st.download_button("⬇️ Download Full Report (Excel)",
                            to_excel({"Tenant Wise": tw, "Property Wise": pw, "All Payments": allp,
+                                     "Bijli Bills": electric_table().drop(columns=["id"], errors="ignore"),
                                      "Properties": props.drop(columns=["id", "created_at"], errors="ignore")}),
                            file_name=f"Rent_Report_{date.today().isoformat()}.xlsx", type="primary")
 
