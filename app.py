@@ -908,42 +908,370 @@ elif page == "➕ Tenant Add / Edit":
 # REPORTS
 # ------------------------------------------------------------------
 elif page == "📑 Reports & Export":
-    hero("📑 Reports & Export", "Collection report aur Excel download")
-    sec("📅 Date wise collection report")
-    c1, c2 = st.columns(2)
-    d1 = c1.date_input("From", value=date.today().replace(day=1), format="DD/MM/YYYY")
-    d2 = c2.date_input("To", value=date.today(), format="DD/MM/YYYY")
-    col = q("""SELECT pm.pay_date AS "Date", p.name AS "Property", p.ptype AS "Type", t.name AS "Tenant",
-               t.mobile AS "Mobile", pm.amount AS "Amount", pm.mode AS "Mode", pm.for_month AS "For Month", pm.note AS "Note"
-               FROM payments pm JOIN tenants t ON t.id=pm.tenant_id LEFT JOIN properties p ON p.id=t.property_id
-               WHERE pm.pay_date BETWEEN :a AND :b ORDER BY pm.pay_date""", {"a": d1.isoformat(), "b": d2.isoformat()})
-    st.metric("Total collection", inr(col["Amount"].sum() if not col.empty else 0))
-    if not col.empty:
-        st.dataframe(col, width="stretch", hide_index=True,
-                     column_config={"Amount": st.column_config.NumberColumn(format="₹%.0f")})
-        st.markdown("**Mode wise**")
-        st.dataframe(col.groupby("Mode")["Amount"].sum().reset_index(), hide_index=True,
-                     column_config={"Amount": st.column_config.NumberColumn(format="₹%.0f")})
+    hero("📑 Reports & Export", "Saari reports ek jagah · har report ka Excel download")
+    MONEY_FMT = lambda cols: {c: st.column_config.NumberColumn(c, format="₹%.0f") for c in cols}
 
-    st.markdown("---")
-    sec("⬇️ Poora data Excel mein")
-    if summ.empty:
-        st.write("Export ke liye data nahi hai.")
+    def rep_download(df_or_dict, fname):
+        sheets = df_or_dict if isinstance(df_or_dict, dict) else {"Report": df_or_dict}
+        st.download_button("⬇️ Is report ka Excel download", to_excel(sheets),
+                           file_name=f"{fname}_{date.today().isoformat()}.xlsx", type="primary", key=f"dl_{fname}")
+
+    REPORTS = [
+        "📅 Monthly Rent Report (mahine ka hisaab)",
+        "👤 Tenant Report",
+        "🏢 Property Details Report",
+        "⚠️ Baki / Outstanding Report",
+        "💵 Collection Report (date wise)",
+        "⚡ Bijli Bill Report",
+        "📈 Saal bhar ka Summary (month wise)",
+        "🔐 Security Deposit Report",
+        "🏚️ Vacant Property Report",
+        "⬇️ Poora Data Excel (sab ek saath)",
+    ]
+    rsel = st.selectbox("Report chunein", REPORTS, key="rep_sel")
+    st.write("")
+
+    allpay = q("""SELECT pm.id, pm.tenant_id, pm.pay_date, pm.amount, pm.mode, pm.for_month, pm.note,
+                  t.name AS tenant, t.mobile, p.id AS property_id, p.name AS property, p.ptype
+                  FROM payments pm JOIN tenants t ON t.id=pm.tenant_id LEFT JOIN properties p ON p.id=t.property_id""")
+    allpay["pay_date"] = pd.to_datetime(allpay["pay_date"], errors="coerce")
+    alleb = q("""SELECT e.*, p.name AS property, t.name AS tenant FROM electric_bills e
+                 LEFT JOIN properties p ON p.id=e.property_id LEFT JOIN tenants t ON t.id=e.tenant_id""")
+    alleb["reading_date"] = pd.to_datetime(alleb["reading_date"], errors="coerce")
+
+    def occupied_in(r, m_start, m_end):
+        """Tenant was renting during this month?"""
+        if not r["start_date"]:
+            return False
+        s = pd.to_datetime(r["start_date"])
+        s_month = pd.Timestamp(s.year, s.month, 1)
+        if s_month > m_start:
+            return False
+        if not r["active"] and r["end_date"]:
+            e = pd.to_datetime(r["end_date"])
+            if pd.Timestamp(e.year, e.month, 1) < m_start:
+                return False
+        return True
+
+    def month_rows(m_start):
+        m_end = m_start + pd.offsets.MonthEnd(0)
+        rows = []
+        if summ.empty:
+            return pd.DataFrame()
+        for _, r in summ.iterrows():
+            occ = occupied_in(r, m_start, m_end)
+            rent = float(r["monthly_rent"] or 0) if occ else 0.0
+            ebm = alleb[(alleb["tenant_id"] == r["id"]) & (alleb["charge_to_tenant"] == 1)
+                        & (alleb["reading_date"] >= m_start) & (alleb["reading_date"] <= m_end)]["bill_amount"].sum()
+            rec = allpay[(allpay["tenant_id"] == r["id"]) & (allpay["pay_date"] >= m_start)
+                         & (allpay["pay_date"] <= m_end)]["amount"].sum()
+            if not occ and ebm == 0 and rec == 0:
+                continue
+            due = rent + ebm
+            status = "✅ Paid" if rec >= due and due > 0 else ("🟡 Partial" if rec > 0 else ("➖" if due == 0 else "❌ Unpaid"))
+            rows.append({"Property": r["property_name"], "Type": r["ptype"], "Tenant": r["name"], "Mobile": r["mobile"],
+                         "Rent": rent, "Bijli Bill": float(ebm), "Total (is mahine)": due,
+                         "Received (is mahine)": float(rec), "Is mahine ka baki": due - rec,
+                         "Status": status, "Kul Balance (ab tak)": float(r["balance"])})
+        return pd.DataFrame(rows)
+
+    # ---------------------------------------------------------------
+    if rsel.startswith("📅"):
+        sec("📅 Monthly Rent Report")
+        c1, c2 = st.columns(2)
+        today = date.today()
+        mnames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        mm = c1.selectbox("Mahina", mnames, index=today.month - 1, key="mr_m")
+        yy = c2.selectbox("Saal", list(range(today.year - 5, today.year + 2)), index=5, key="mr_y")
+        ms = pd.Timestamp(int(yy), mnames.index(mm) + 1, 1)
+        df = month_rows(ms)
+        if df.empty:
+            st.info("Is mahine ka koi data nahi hai.")
+        else:
+            c = st.columns(4)
+            kpi(c[0], "Is mahine ka Rent", inr(df["Rent"].sum()), "blue", "🏠")
+            kpi(c[1], "Bijli Bill", inr(df["Bijli Bill"].sum()), "orange", "⚡")
+            kpi(c[2], "Received", inr(df["Received (is mahine)"].sum()), "green", "✅")
+            kpi(c[3], "Is mahine ka baki", inr(df["Is mahine ka baki"].clip(lower=0).sum()), "red", "⏳")
+            st.write("")
+            paid = (df["Status"] == "✅ Paid").sum(); part = (df["Status"] == "🟡 Partial").sum(); unp = (df["Status"] == "❌ Unpaid").sum()
+            st.markdown(f"**{mm} {yy}:** ✅ Paid: **{paid}** &nbsp; 🟡 Partial: **{part}** &nbsp; ❌ Unpaid: **{unp}**")
+            st.dataframe(df, width="stretch", hide_index=True, column_config=MONEY_FMT(
+                ["Rent", "Bijli Bill", "Total (is mahine)", "Received (is mahine)", "Is mahine ka baki", "Kul Balance (ab tak)"]))
+            rep_download(df, f"Monthly_Rent_{mm}_{yy}")
+
+    # ---------------------------------------------------------------
+    elif rsel.startswith("👤"):
+        sec("👤 Tenant Report")
+        if summ.empty:
+            st.info("Koi tenant nahi hai.")
+        else:
+            stf = st.radio("Status", ["All", "Active", "Vacated"], horizontal=True, key="tr_s")
+            ts = summ if stf == "All" else summ[summ["status"] == stf]
+            df = pd.DataFrame({
+                "Tenant": ts["name"], "Mobile": ts["mobile"], "Property": ts["property_name"], "Type": ts["ptype"],
+                "Address": ts["address"], "Monthly Rent": ts["monthly_rent"], "Deposit": ts["deposit"],
+                "Start Date": ts["start_date"], "End Date": ts["end_date"], "Months": ts["months"],
+                "Purana Baki": ts["opening_balance"], "Rent Due": ts["rent_only"], "Bijli Bill": ts["electric"],
+                "Total Due": ts["rent_due"], "Received": ts["received"], "Balance": ts["balance"],
+                "Last Paid": ts["last_paid"], "Status": ts["status"]})
+            c = st.columns(4)
+            kpi(c[0], "Tenants", len(df), "purple", "👥")
+            kpi(c[1], "Total Due", inr(df["Total Due"].sum()), "indigo", "🧾")
+            kpi(c[2], "Received", inr(df["Received"].sum()), "green", "✅")
+            kpi(c[3], "Balance", inr(df["Balance"].sum()), "red", "⏳")
+            st.write("")
+            st.dataframe(df, width="stretch", hide_index=True, column_config=MONEY_FMT(
+                ["Monthly Rent", "Deposit", "Purana Baki", "Rent Due", "Bijli Bill", "Total Due", "Received", "Balance"]))
+            # all ledgers in one excel
+            sheets = {"Tenant Report": df}
+            for _, r in ts.iterrows():
+                led = tenant_ledger(int(r["id"]))
+                if not led.empty:
+                    nm = f"{r['name']}"[:24]
+                    key = nm; i = 2
+                    while key in sheets:
+                        key = f"{nm[:21]}_{i}"; i += 1
+                    sheets[key] = led
+            rep_download(sheets, "Tenant_Report")
+            st.caption("Excel mein har tenant ka ledger alag sheet mein hai.")
+
+    # ---------------------------------------------------------------
+    elif rsel.startswith("🏢"):
+        sec("🏢 Property Details Report")
+        if props.empty:
+            st.info("Koi property nahi hai.")
+        else:
+            rows = []
+            for _, p in props.iterrows():
+                ts = summ[summ["property_id"] == p["id"]] if not summ.empty else pd.DataFrame()
+                act = ts[ts["active"] == 1] if not ts.empty else ts
+                pe = alleb[alleb["property_id"] == p["id"]].sort_values("reading_date")
+                rows.append({
+                    "Property": p["name"], "Type": p["ptype"], "Address": p["address"],
+                    "Status": "🟢 Occupied" if not act.empty else "⚪ Vacant",
+                    "Current Tenant": ", ".join(act["name"].tolist()) if not act.empty else "-",
+                    "Mobile": ", ".join([str(x) for x in act["mobile"].fillna("").tolist() if x]) if not act.empty else "",
+                    "Monthly Rent": float(act["monthly_rent"].sum()) if not act.empty else 0.0,
+                    "Deposit": float(act["deposit"].sum()) if not act.empty else 0.0,
+                    "Kul Tenants (ab tak)": len(ts),
+                    "Total Rent Due": float(ts["rent_only"].sum()) if not ts.empty else 0.0,
+                    "Bijli Bill (tenant)": float(ts["electric"].sum()) if not ts.empty else 0.0,
+                    "Received": float(ts["received"].sum()) if not ts.empty else 0.0,
+                    "Balance": float(ts["balance"].sum()) if not ts.empty else 0.0,
+                    "Meter No": (pe["meter_no"].dropna().iloc[-1] if not pe["meter_no"].dropna().empty else ""),
+                    "Last Meter Reading": float(pe["curr_reading"].iloc[-1]) if not pe.empty else None,
+                    "Notes": p["notes"],
+                })
+            df = pd.DataFrame(rows)
+            tf = st.selectbox("Type filter", ["All"] + PROPERTY_TYPES, key="pr_t")
+            if tf != "All":
+                df = df[df["Type"] == tf]
+            c = st.columns(4)
+            kpi(c[0], "Properties", len(df), "blue", "🏢")
+            kpi(c[1], "Occupied", (df["Status"] == "🟢 Occupied").sum(), "green", "🟢")
+            kpi(c[2], "Vacant", (df["Status"] == "⚪ Vacant").sum(), "orange", "🔑")
+            kpi(c[3], "Monthly Rent", inr(df["Monthly Rent"].sum()), "teal", "📅")
+            st.write("")
+            st.dataframe(df, width="stretch", hide_index=True, column_config=MONEY_FMT(
+                ["Monthly Rent", "Deposit", "Total Rent Due", "Bijli Bill (tenant)", "Received", "Balance"]))
+            tsum = df.groupby("Type").agg(Properties=("Property", "count"), Monthly_Rent=("Monthly Rent", "sum"),
+                                          Balance=("Balance", "sum")).reset_index()
+            st.markdown("**Type wise**")
+            st.dataframe(tsum.rename(columns={"Monthly_Rent": "Monthly Rent"}), hide_index=True,
+                         column_config=MONEY_FMT(["Monthly Rent", "Balance"]))
+            rep_download({"Property Details": df, "Type wise": tsum}, "Property_Report")
+
+    # ---------------------------------------------------------------
+    elif rsel.startswith("⚠️"):
+        sec("⚠️ Baki / Outstanding Report")
+        if summ.empty:
+            st.info("Koi tenant nahi hai.")
+        else:
+            ts = summ[summ["balance"] > 0].copy()
+            if ts.empty:
+                st.success("Kisi ka kuch baki nahi hai 👍")
+            else:
+                ts["Kitne mahine ka baki"] = (ts["balance"] / ts["monthly_rent"].replace(0, pd.NA)).astype(float).round(1)
+                ts["Last Paid"] = ts["last_paid"].fillna("Kabhi nahi")
+                df = pd.DataFrame({
+                    "Tenant": ts["name"], "Mobile": ts["mobile"], "Property": ts["property_name"],
+                    "Monthly Rent": ts["monthly_rent"], "Rent Due": ts["rent_only"], "Bijli Bill": ts["electric"],
+                    "Total Due": ts["rent_due"], "Received": ts["received"], "Baki": ts["balance"],
+                    "Kitne mahine ka baki": ts["Kitne mahine ka baki"], "Last Paid": ts["Last Paid"],
+                    "Status": ts["status"]}).sort_values("Baki", ascending=False)
+                c = st.columns(3)
+                kpi(c[0], "Baki wale tenants", len(df), "orange", "👥")
+                kpi(c[1], "Kul Baki", inr(df["Baki"].sum()), "red", "⏳")
+                kpi(c[2], "3+ mahine baki", int((df["Kitne mahine ka baki"] >= 3).sum()), "pink", "🚨")
+                st.write("")
+                st.dataframe(df, width="stretch", hide_index=True, column_config=MONEY_FMT(
+                    ["Monthly Rent", "Rent Due", "Bijli Bill", "Total Due", "Received", "Baki"]))
+                rep_download(df, "Baki_Report")
+
+    # ---------------------------------------------------------------
+    elif rsel.startswith("💵"):
+        sec("💵 Collection Report (date wise)")
+        c1, c2 = st.columns(2)
+        d1 = c1.date_input("From", value=date.today().replace(day=1), format="DD/MM/YYYY", key="cr_d1")
+        d2 = c2.date_input("To", value=date.today(), format="DD/MM/YYYY", key="cr_d2")
+        pf = st.selectbox("Property", ["All"] + props["name"].tolist(), key="cr_p")
+        col = allpay[(allpay["pay_date"] >= pd.Timestamp(d1)) & (allpay["pay_date"] <= pd.Timestamp(d2))]
+        if pf != "All":
+            col = col[col["property"] == pf]
+        col = col.sort_values("pay_date")
+        df = pd.DataFrame({"Date": col["pay_date"].dt.strftime("%d-%m-%Y"), "Property": col["property"],
+                           "Type": col["ptype"], "Tenant": col["tenant"], "Mobile": col["mobile"],
+                           "Amount": col["amount"], "Mode": col["mode"], "For Month": col["for_month"], "Note": col["note"]})
+        c = st.columns(3)
+        kpi(c[0], "Total Collection", inr(df["Amount"].sum()), "green", "💵")
+        kpi(c[1], "Entries", len(df), "blue", "🧾")
+        kpi(c[2], "Cash", inr(df[df["Mode"] == "Cash"]["Amount"].sum()), "teal", "💴")
+        st.write("")
+        if df.empty:
+            st.info("Is samay mein koi collection nahi hai.")
+        else:
+            st.dataframe(df, width="stretch", hide_index=True, column_config=MONEY_FMT(["Amount"]))
+            mw = df.groupby("Mode")["Amount"].sum().reset_index()
+            pw = df.groupby("Property")["Amount"].sum().reset_index()
+            a, b = st.columns(2)
+            a.markdown("**Mode wise**"); a.dataframe(mw, hide_index=True, column_config=MONEY_FMT(["Amount"]))
+            b.markdown("**Property wise**"); b.dataframe(pw, hide_index=True, column_config=MONEY_FMT(["Amount"]))
+            rep_download({"Collection": df, "Mode wise": mw, "Property wise": pw}, "Collection_Report")
+
+    # ---------------------------------------------------------------
+    elif rsel.startswith("⚡"):
+        sec("⚡ Bijli Bill Report")
+        c1, c2 = st.columns(2)
+        d1 = c1.date_input("From", value=date(date.today().year, 1, 1), format="DD/MM/YYYY", key="er_d1")
+        d2 = c2.date_input("To", value=date.today(), format="DD/MM/YYYY", key="er_d2")
+        pf = st.selectbox("Property", ["All"] + props["name"].tolist(), key="er_p")
+        eb = alleb[(alleb["reading_date"] >= pd.Timestamp(d1)) & (alleb["reading_date"] <= pd.Timestamp(d2))]
+        if pf != "All":
+            eb = eb[eb["property"] == pf]
+        eb = eb.sort_values(["property", "reading_date"])
+        df = pd.DataFrame({"Property": eb["property"], "Month": eb["bill_month"],
+                           "Reading Date": eb["reading_date"].dt.strftime("%d-%m-%Y"), "Meter No": eb["meter_no"],
+                           "Tenant": eb["tenant"].fillna("-"), "Last Reading": eb["prev_reading"],
+                           "Current Reading": eb["curr_reading"], "Units": eb["units"], "Rate/Unit": eb["rate"],
+                           "Fixed Charge": eb["fixed_charge"], "Other Charge": eb["other_charge"],
+                           "Bill Amount": eb["bill_amount"],
+                           "Kaun Bharega": eb["charge_to_tenant"].map({1: "Tenant se", 0: "Owner"})})
+        c = st.columns(3)
+        kpi(c[0], "Total Units", f"{df['Units'].sum():g}", "purple", "🔌")
+        kpi(c[1], "Total Bill", inr(df["Bill Amount"].sum()), "orange", "⚡")
+        kpi(c[2], "Tenant se vasool", inr(df[df["Kaun Bharega"] == "Tenant se"]["Bill Amount"].sum()), "green", "✅")
+        st.write("")
+        if df.empty:
+            st.info("Is samay mein koi bijli bill nahi hai.")
+        else:
+            st.dataframe(df, width="stretch", hide_index=True,
+                         column_config=MONEY_FMT(["Fixed Charge", "Other Charge", "Bill Amount"]))
+            pw = df.groupby("Property").agg(Bills=("Units", "count"), Units=("Units", "sum"),
+                                            Amount=("Bill Amount", "sum")).reset_index()
+            pw["Avg Units / Bill"] = (pw["Units"] / pw["Bills"]).round(1)
+            st.markdown("**Property wise bijli kharch**")
+            st.dataframe(pw.rename(columns={"Amount": "Bill Amount"}), hide_index=True, width="stretch",
+                         column_config=MONEY_FMT(["Bill Amount"]))
+            rep_download({"Bijli Bills": df, "Property wise": pw}, "Bijli_Report")
+
+    # ---------------------------------------------------------------
+    elif rsel.startswith("📈"):
+        sec("📈 Saal bhar ka Summary")
+        today = date.today()
+        yy = st.selectbox("Saal", list(range(today.year - 5, today.year + 1)), index=5, key="ys_y")
+        rows = []
+        for m in range(1, 13):
+            ms = pd.Timestamp(int(yy), m, 1)
+            if ms > pd.Timestamp(today):
+                break
+            md = month_rows(ms)
+            rows.append({"Month": ms.strftime("%b %Y"),
+                         "Rent": float(md["Rent"].sum()) if not md.empty else 0.0,
+                         "Bijli Bill": float(md["Bijli Bill"].sum()) if not md.empty else 0.0,
+                         "Collection": float(md["Received (is mahine)"].sum()) if not md.empty else 0.0})
+        df = pd.DataFrame(rows)
+        if df.empty:
+            st.info("Data nahi hai.")
+        else:
+            df["Total Due"] = df["Rent"] + df["Bijli Bill"]
+            df["Farak (Due - Collection)"] = df["Total Due"] - df["Collection"]
+            c = st.columns(3)
+            kpi(c[0], f"{yy} Rent + Bijli", inr(df["Total Due"].sum()), "indigo", "🧾")
+            kpi(c[1], f"{yy} Collection", inr(df["Collection"].sum()), "green", "💵")
+            kpi(c[2], "Farak", inr(df["Farak (Due - Collection)"].sum()), "red", "⏳")
+            st.write("")
+            st.bar_chart(df.set_index("Month")[["Total Due", "Collection"]], color=["#8b5cf6", "#22c55e"],
+                         stack=False)
+            st.dataframe(df, width="stretch", hide_index=True,
+                         column_config=MONEY_FMT(["Rent", "Bijli Bill", "Collection", "Total Due", "Farak (Due - Collection)"]))
+            rep_download(df, f"Year_Summary_{yy}")
+
+    # ---------------------------------------------------------------
+    elif rsel.startswith("🔐"):
+        sec("🔐 Security Deposit Report")
+        if summ.empty:
+            st.info("Koi tenant nahi hai.")
+        else:
+            ts = summ[summ["deposit"].fillna(0) > 0]
+            df = pd.DataFrame({"Tenant": ts["name"], "Mobile": ts["mobile"], "Property": ts["property_name"],
+                               "Deposit": ts["deposit"], "Start Date": ts["start_date"], "Status": ts["status"],
+                               "Abhi ka Baki": ts["balance"],
+                               "Deposit - Baki (wapas dena)": ts["deposit"] - ts["balance"].clip(lower=0)})
+            c = st.columns(2)
+            kpi(c[0], "Kul Deposit (Active)", inr(ts[ts["active"] == 1]["deposit"].sum()), "teal", "🔐")
+            kpi(c[1], "Tenants", len(df), "purple", "👥")
+            st.write("")
+            if df.empty:
+                st.info("Kisi tenant ka deposit nahi hai.")
+            else:
+                st.dataframe(df, width="stretch", hide_index=True,
+                             column_config=MONEY_FMT(["Deposit", "Abhi ka Baki", "Deposit - Baki (wapas dena)"]))
+                rep_download(df, "Deposit_Report")
+
+    # ---------------------------------------------------------------
+    elif rsel.startswith("🏚️"):
+        sec("🏚️ Vacant (Khali) Property Report")
+        occ_ids = set(summ[summ["active"] == 1]["property_id"].tolist()) if not summ.empty else set()
+        vac = props[~props["id"].isin(occ_ids)]
+        rows = []
+        for _, p in vac.iterrows():
+            old = summ[summ["property_id"] == p["id"]] if not summ.empty else pd.DataFrame()
+            last_end = old["end_date"].dropna().max() if not old.empty else None
+            last_t = old.sort_values("end_date").iloc[-1] if not old.empty else None
+            rows.append({"Property": p["name"], "Type": p["ptype"], "Address": p["address"],
+                         "Khali kab se": last_end or "Kabhi rent par nahi di",
+                         "Pichhla Tenant": last_t["name"] if last_t is not None else "-",
+                         "Pichhla Rent": float(last_t["monthly_rent"]) if last_t is not None else 0.0})
+        df = pd.DataFrame(rows)
+        kpi(st.columns(3)[0], "Khali Properties", len(df), "orange", "🔑")
+        st.write("")
+        if df.empty:
+            st.success("Saari properties rent par hain 👍")
+        else:
+            st.dataframe(df, width="stretch", hide_index=True, column_config=MONEY_FMT(["Pichhla Rent"]))
+            rep_download(df, "Vacant_Report")
+
+    # ---------------------------------------------------------------
     else:
-        tw = summ[list(DISPLAY_COLS.keys())].rename(columns=DISPLAY_COLS)
-        pw = summ.groupby(["property_name", "ptype", "address"], dropna=False).agg(
-            Tenants=("id", "count"), Total_Rent_Due=("rent_due", "sum"),
-            Received=("received", "sum"), Balance=("balance", "sum")).reset_index().rename(
-            columns={"property_name": "Property", "ptype": "Type", "address": "Address"})
-        allp = q("""SELECT pm.pay_date AS "Date", p.name AS "Property", t.name AS "Tenant", pm.amount AS "Amount",
-                    pm.mode AS "Mode", pm.for_month AS "For Month", pm.note AS "Note"
-                    FROM payments pm JOIN tenants t ON t.id=pm.tenant_id LEFT JOIN properties p ON p.id=t.property_id
-                    ORDER BY pm.pay_date""")
-        st.download_button("⬇️ Download Full Report (Excel)",
-                           to_excel({"Tenant Wise": tw, "Property Wise": pw, "All Payments": allp,
-                                     "Bijli Bills": electric_table().drop(columns=["id"], errors="ignore"),
-                                     "Properties": props.drop(columns=["id", "created_at"], errors="ignore")}),
-                           file_name=f"Rent_Report_{date.today().isoformat()}.xlsx", type="primary")
+        sec("⬇️ Poora Data Excel (sab ek saath)")
+        if summ.empty and props.empty:
+            st.write("Export ke liye data nahi hai.")
+        else:
+            tw = summ[list(DISPLAY_COLS.keys())].rename(columns=DISPLAY_COLS) if not summ.empty else pd.DataFrame()
+            pw = summ.groupby(["property_name", "ptype", "address"], dropna=False).agg(
+                Tenants=("id", "count"), Total_Due=("rent_due", "sum"),
+                Received=("received", "sum"), Balance=("balance", "sum")).reset_index().rename(
+                columns={"property_name": "Property", "ptype": "Type", "address": "Address"}) if not summ.empty else pd.DataFrame()
+            ap = allpay.sort_values("pay_date")
+            apd = pd.DataFrame({"Date": ap["pay_date"].dt.strftime("%d-%m-%Y"), "Property": ap["property"],
+                                "Tenant": ap["tenant"], "Amount": ap["amount"], "Mode": ap["mode"],
+                                "For Month": ap["for_month"], "Note": ap["note"]})
+            st.write("Is Excel mein ye sheets hongi: Tenant Wise, Property Wise, All Payments, Bijli Bills, Properties.")
+            rep_download({"Tenant Wise": tw, "Property Wise": pw, "All Payments": apd,
+                          "Bijli Bills": electric_table().drop(columns=["id"], errors="ignore"),
+                          "Properties": props.drop(columns=["id", "created_at"], errors="ignore")}, "Full_Rent_Report")
+
 
 st.markdown('<div class="footer">© SN Softech Solutions · Smart Software Solutions for Growing Businesses · 📞 9993199719</div>',
             unsafe_allow_html=True)
