@@ -238,17 +238,26 @@ def login():
     pwd = secret("APP_PASSWORD", "admin123")
     if st.session_state.get("ok"):
         return True
-    st.markdown("## 🏠 SN Rent Manager")
-    st.caption("Rental Property Management Software")
-    with st.form("login"):
-        p = st.text_input("Password", type="password")
-        if st.form_submit_button("Login", type="primary"):
-            if p == pwd:
-                st.session_state.ok = True
-                st.rerun()
-            else:
-                st.error("Galat password")
-    st.markdown('<div class="footer">SN Softech Solutions · 9993199719</div>', unsafe_allow_html=True)
+    st.markdown("""<style>
+    [data-testid="stSidebar"], [data-testid="collapsedControl"] {display: none;}
+    .block-container {padding-top: 4rem;}
+    [data-testid="stForm"] {border-radius: 14px; box-shadow: 0 4px 18px rgba(0,0,0,0.06); background: #ffffff;}
+    </style>""", unsafe_allow_html=True)
+    _, mid, _ = st.columns([1, 1, 1])
+    with mid:
+        st.markdown("<h3 style='text-align:center;margin-bottom:0'>🏠 SN Rent Manager</h3>"
+                    "<p style='text-align:center;color:#6b7280;margin-top:4px'>Rental Property Management Software</p>",
+                    unsafe_allow_html=True)
+        with st.form("login"):
+            p = st.text_input("Password", type="password")
+            if st.form_submit_button("Login", type="primary", width="stretch"):
+                if p == pwd:
+                    st.session_state.ok = True
+                    st.rerun()
+                else:
+                    st.error("Galat password")
+        st.markdown('<div class="footer" style="margin-top:12px">SN Softech Solutions · 9993199719</div>',
+                    unsafe_allow_html=True)
     return False
 
 
