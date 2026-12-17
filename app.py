@@ -1,5 +1,6 @@
 """
 SN Rent Manager - Rental Property Management Software
+Owner: Jai Bajrang Niwas
 Developed by SN Softech Solutions | Smart Software Solutions for Growing Businesses
 Contact: 9993199719
 
@@ -25,7 +26,7 @@ from sqlalchemy import create_engine, text
 # ------------------------------------------------------------------
 # PAGE CONFIG
 # ------------------------------------------------------------------
-st.set_page_config(page_title="SN Rent Manager", page_icon="🏠", layout="wide")
+st.set_page_config(page_title="Jai Bajrang Niwas - Rent Manager", page_icon="🏠", layout="wide")
 
 PROPERTY_TYPES = ["Shop", "Godown", "House", "Flat", "Office", "Land / Plot", "Other"]
 PAY_MODES = ["Cash", "UPI", "Bank Transfer", "Cheque", "Other"]
@@ -37,6 +38,9 @@ def secret(key, default=None):
     except Exception:
         return default
 
+
+_own = (secret("OWNER_NAME", "") or "").strip()
+OWNER = _own if _own and _own.lower() not in ("friend ka naam", "owner") else "Jai Bajrang Niwas"
 
 # ------------------------------------------------------------------
 # DATABASE
@@ -231,12 +235,17 @@ def tenant_ledger(tid):
 def to_excel(sheets: dict):
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        from openpyxl.styles import Font
         for name, df in sheets.items():
-            df.to_excel(w, sheet_name=name[:31], index=False)
+            df.to_excel(w, sheet_name=name[:31], index=False, startrow=3)
             ws = w.sheets[name[:31]]
-            for col in ws.columns:
+            ws["A1"] = OWNER
+            ws["A1"].font = Font(bold=True, size=16, color="4F46E5")
+            ws["A2"] = f"{name}  |  Date: {date.today().strftime('%d-%m-%Y')}"
+            ws["A2"].font = Font(bold=True, size=11, color="6B7280")
+            for col in ws.iter_cols(min_row=4):
                 width = max(len(str(c.value or "")) for c in col) + 2
-                ws.column_dimensions[col[0].column_letter].width = min(width, 45)
+                ws.column_dimensions[col[0].column_letter].width = min(max(width, 10), 45)
     return buf.getvalue()
 
 
@@ -265,6 +274,12 @@ st.markdown("""
 .hero {background: linear-gradient(120deg, #4f46e5 0%, #9333ea 45%, #ec4899 100%); color: #fff;
        border-radius: 18px; padding: 20px 24px; margin-bottom: 18px; box-shadow: 0 8px 24px rgba(79,70,229,.25);}
 .hero h2 {margin: 0; color: #fff; font-size: 28px;}
+.owner-badge {display: inline-block; background: rgba(255,255,255,.2); border: 1px solid rgba(255,255,255,.35);
+       border-radius: 999px; padding: 3px 12px; font-size: 13px; font-weight: 700; margin-bottom: 8px; letter-spacing: .3px;}
+.owner-box {background: linear-gradient(90deg, #f59e0b, #ec4899); border-radius: 12px; padding: 10px 12px;
+       text-align: center; margin: 4px 0 14px 0; box-shadow: 0 4px 12px rgba(0,0,0,.3);}
+.owner-box .o1 {font-size: 11px; opacity: .9; letter-spacing: 1px;}
+.owner-box .o2 {font-size: 18px; font-weight: 800;}
 .hero p {margin: 4px 0 0 0; opacity: .9;}
 .sec {font-size: 19px; font-weight: 700; margin: 22px 0 8px 0; padding-left: 10px; border-left: 5px solid #8b5cf6;}
 .card {border: 1px solid #e6e9ef; border-left: 5px solid #8b5cf6; border-radius: 12px; padding: 14px 16px;
@@ -311,7 +326,8 @@ def kpi(col, label, value, cls="blue", icon=""):
 
 
 def hero(title, sub=""):
-    st.markdown(f'<div class="hero"><h2>{title}</h2><p>{sub}</p></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="hero"><div class="owner-badge">🏠 {OWNER}</div><h2>{title}</h2><p>{sub}</p></div>',
+                unsafe_allow_html=True)
 
 
 def sec(text_):
@@ -332,8 +348,8 @@ def login():
     </style>""", unsafe_allow_html=True)
     _, mid, _ = st.columns([1, 1, 1])
     with mid:
-        st.markdown("<h3 style='text-align:center;margin-bottom:0'>🏠 SN Rent Manager</h3>"
-                    "<p style='text-align:center;color:#6b7280;margin-top:4px'>Rental Property Management Software</p>",
+        st.markdown(f"<h2 style='text-align:center;margin-bottom:0;color:#4f46e5'>🏠 {OWNER}</h2>"
+                    "<p style='text-align:center;color:#6b7280;margin-top:4px'>SN Rent Manager · Rental Property Management</p>",
                     unsafe_allow_html=True)
         with st.form("login"):
             p = st.text_input("Password", type="password")
@@ -354,10 +370,9 @@ if not login():
 # ------------------------------------------------------------------
 # SIDEBAR
 # ------------------------------------------------------------------
-owner = secret("OWNER_NAME", "")
 st.sidebar.markdown("## 🏠 SN Rent Manager")
-if owner:
-    st.sidebar.caption(f"Owner: {owner}")
+st.sidebar.markdown(f'<div class="owner-box"><div class="o1">PROPERTY OWNER</div><div class="o2">{OWNER}</div></div>',
+                    unsafe_allow_html=True)
 page = st.sidebar.radio("Menu", [
     "📊 Dashboard",
     "🏢 Property Wise",
@@ -577,7 +592,7 @@ elif page == "👤 Tenant Wise":
                                file_name=f"Ledger_{r['name'].replace(' ', '_')}.xlsx")
         if r["mobile"] and r["balance"] > 0:
             msg = (f"Namaste {r['name']} ji, {r['property_name']} ka rent/bijli baki {inr(r['balance'])} hai. "
-                   f"Kripya jald jama karein. Dhanyavad.")
+                   f"Kripya jald jama karein. Dhanyavad.\n- {OWNER}")
             mob = "".join(ch for ch in str(r["mobile"]) if ch.isdigit())[-10:]
             st.link_button("📲 WhatsApp reminder bhejein",
                            f"https://wa.me/91{mob}?text={quote(msg)}")
