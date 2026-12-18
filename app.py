@@ -15,6 +15,8 @@ Features:
 """
 
 import io
+import hashlib
+import secrets as pysecrets
 from pathlib import Path
 from urllib.parse import quote
 from datetime import date, datetime
@@ -26,7 +28,9 @@ from sqlalchemy import create_engine, text
 # ------------------------------------------------------------------
 # PAGE CONFIG
 # ------------------------------------------------------------------
-st.set_page_config(page_title="Jai Bajrang Niwas - Rent Manager", page_icon="🏠", layout="wide")
+_ICON = Path(__file__).parent / "assets" / "icon.png"
+st.set_page_config(page_title="Jai Bajrang Niwas - Rent Manager",
+                   page_icon=str(_ICON) if _ICON.exists() else "🏠", layout="wide")
 
 PROPERTY_TYPES = ["Shop", "Godown", "House", "Flat", "Office", "Land / Plot", "Other"]
 PAY_MODES = ["Cash", "UPI", "Bank Transfer", "Cheque", "Other"]
@@ -97,6 +101,11 @@ def init_db():
                 note TEXT,
                 created_at TEXT
             )"""))
+        c.execute(text("""
+            CREATE TABLE IF NOT EXISTS app_settings (
+                skey TEXT PRIMARY KEY,
+                sval TEXT
+            )"""))
         c.execute(text(f"""
             CREATE TABLE IF NOT EXISTS electric_bills (
                 id {PK},
@@ -129,6 +138,31 @@ def run(sql, params=None):
 
 
 init_db()
+
+
+def get_setting(k, default=None):
+    d = q("SELECT sval FROM app_settings WHERE skey=:k", {"k": k})
+    return d.iloc[0]["sval"] if not d.empty else default
+
+
+def set_setting(k, v):
+    with engine.begin() as c:
+        c.execute(text("DELETE FROM app_settings WHERE skey=:k"), {"k": k})
+        c.execute(text("INSERT INTO app_settings (skey, sval) VALUES (:k, :v)"), {"k": k, "v": v})
+
+
+def hash_pwd(p, salt=None):
+    salt = salt or pysecrets.token_hex(16)
+    h = hashlib.pbkdf2_hmac("sha256", p.encode("utf-8"), salt.encode("utf-8"), 200_000).hex()
+    return f"{salt}${h}"
+
+
+def check_pwd(p):
+    stored = get_setting("pwd_hash")
+    if stored and "$" in stored:
+        salt = stored.split("$", 1)[0]
+        return pysecrets.compare_digest(hash_pwd(p, salt), stored)
+    return p == secret("APP_PASSWORD", "admin123")
 
 
 # ------------------------------------------------------------------
@@ -249,6 +283,167 @@ def to_excel(sheets: dict):
     return buf.getvalue()
 
 
+_FONT_DIR = Path(__file__).parent / "assets" / "fonts"
+_MONEY_WORDS = ("rent", "due", "total", "received", "balance", "baki", "amount", "deposit", "bill", "charge",
+                "collection", "farak", "wapas")
+_NOT_MONEY = ("units", "reading", "months", "bills", "tenants", "properties", "entries", "kitne")
+
+
+def _pdf_txt(v):
+    if v is None or (isinstance(v, float) and pd.isna(v)):
+        return ""
+    try:
+        if pd.isna(v):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    t = str(v)
+    keep = "₹–—•→"
+    return "".join(ch for ch in t if ord(ch) < 0x2000 or ch in keep).strip()
+
+
+def _is_money(col, series):
+    c = str(col).lower()
+    if any(w in c for w in _NOT_MONEY):
+        return False
+    return pd.api.types.is_numeric_dtype(series) and any(w in c for w in _MONEY_WORDS)
+
+
+def to_pdf(sheets: dict, title: str = "Report"):
+    """All reports -> one PDF (landscape A4), with owner name, date, totals and page numbers."""
+    from fpdf import FPDF
+
+    class PDF(FPDF):
+        def footer(self):
+            self.set_y(-10)
+            self.set_font("DV", "", 7)
+            self.set_text_color(130, 130, 130)
+            self.cell(0, 5, f"{OWNER}  |  SN Rent Manager by SN Softech Solutions (9993199719)  |  Page {self.page_no()}/{{nb}}",
+                      align="C")
+
+    pdf = PDF(orientation="L", unit="mm", format="A4")
+    pdf.add_font("DV", "", str(_FONT_DIR / "DejaVuSans.ttf"))
+    pdf.add_font("DV", "B", str(_FONT_DIR / "DejaVuSans-Bold.ttf"))
+    pdf.set_auto_page_break(auto=True, margin=14)
+    pdf.alias_nb_pages()
+    W = pdf.w - 20  # usable width
+
+    for sname, df in sheets.items():
+        df = df.copy() if df is not None else pd.DataFrame()
+        pdf.add_page()
+        # ---- heading
+        pdf.set_fill_color(79, 70, 229)
+        pdf.rect(10, 8, W, 18, style="F")
+        pdf.set_xy(14, 10)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("DV", "B", 15)
+        pdf.cell(W / 2, 7, _pdf_txt(OWNER))
+        pdf.set_font("DV", "", 9)
+        pdf.set_xy(10 + W / 2, 10)
+        pdf.cell(W / 2 - 4, 7, f"Date: {date.today().strftime('%d-%m-%Y')}", align="R")
+        pdf.set_xy(14, 18)
+        pdf.set_font("DV", "B", 10)
+        hdr = _pdf_txt(title) if sname in ("Report", title) else f"{_pdf_txt(title)} - {_pdf_txt(sname)}"
+        pdf.cell(W - 8, 6, hdr)
+        pdf.set_text_color(0, 0, 0)
+        pdf.set_y(30)
+
+        if df.empty:
+            pdf.set_font("DV", "", 10)
+            pdf.cell(0, 8, "Is report mein koi data nahi hai.")
+            continue
+
+        cols = list(df.columns)
+        money = [c for c in cols if _is_money(c, df[c])]
+        fs = 8 if len(cols) <= 10 else (7 if len(cols) <= 14 else 6)
+        pdf.set_font("DV", "", fs)
+
+        def fmt(c, v):
+            if c in money:
+                try:
+                    return inr(float(v)) if not pd.isna(v) else ""
+                except (TypeError, ValueError):
+                    return _pdf_txt(v)
+            if isinstance(v, float) and not pd.isna(v):
+                return f"{v:g}"
+            return _pdf_txt(v)
+
+        rows = [[fmt(c, v) for c, v in zip(cols, r)] for r in df.itertuples(index=False)]
+        total_row = None
+        if money and len(rows) > 1:
+            total_row = []
+            for i, c in enumerate(cols):
+                total_row.append(inr(pd.to_numeric(df[c], errors="coerce").fillna(0).sum()) if c in money else "")
+            total_row[0] = total_row[0] or "TOTAL"
+
+        # ---- column widths by content
+        pdf.set_font("DV", "B", fs)
+        need = []
+        for i, c in enumerate(cols):
+            wmax = pdf.get_string_width(_pdf_txt(c)) + 3
+            pdf.set_font("DV", "", fs)
+            for r in rows[:300]:
+                wmax = max(wmax, pdf.get_string_width(r[i]) + 3)
+            pdf.set_font("DV", "B", fs)
+            need.append(min(wmax, 60))
+        scale = W / sum(need)
+        widths = [n * scale for n in need]
+        lh = fs * 0.55 + 2.2
+
+        def fit(txt, w):
+            if pdf.get_string_width(txt) <= w - 1.5:
+                return txt
+            while txt and pdf.get_string_width(txt + "…") > w - 1.5:
+                txt = txt[:-1]
+            return txt + "…"
+
+        def header():
+            pdf.set_font("DV", "B", fs)
+            pdf.set_fill_color(124, 58, 237)
+            pdf.set_text_color(255, 255, 255)
+            for c, w in zip(cols, widths):
+                pdf.cell(w, lh + 1, fit(_pdf_txt(c), w), border=0, align="C", fill=True)
+            pdf.ln()
+            pdf.set_text_color(0, 0, 0)
+            pdf.set_font("DV", "", fs)
+
+        header()
+        for n, r in enumerate(rows):
+            if pdf.get_y() + lh > pdf.h - 14:
+                pdf.add_page()
+                pdf.set_y(12)
+                header()
+            pdf.set_fill_color(245, 243, 255) if n % 2 == 0 else pdf.set_fill_color(255, 255, 255)
+            for c, w, v in zip(cols, widths, r):
+                pdf.cell(w, lh, fit(v, w), border="B", align="R" if c in money else "L", fill=True)
+            pdf.ln()
+        if total_row:
+            pdf.set_font("DV", "B", fs)
+            pdf.set_fill_color(254, 243, 199)
+            for c, w, v in zip(cols, widths, total_row):
+                pdf.cell(w, lh + 1, fit(v, w), border="TB", align="R" if c in money else "L", fill=True)
+            pdf.ln()
+        pdf.ln(2)
+        pdf.set_font("DV", "", 7)
+        pdf.set_text_color(110, 110, 110)
+        pdf.cell(0, 5, f"Kul entries: {len(rows)}")
+        pdf.set_text_color(0, 0, 0)
+    return bytes(pdf.output())
+
+
+def download_buttons(sheets: dict, fname: str, title: str, key: str):
+    """Excel + PDF download buttons side by side."""
+    c1, c2 = st.columns(2)
+    c1.download_button("⬇️ Excel download", to_excel(sheets), file_name=f"{fname}_{date.today().isoformat()}.xlsx",
+                       key=f"xl_{key}", width="stretch")
+    try:
+        pdfb = to_pdf(sheets, title)
+        c2.download_button("📄 PDF download", pdfb, file_name=f"{fname}_{date.today().isoformat()}.pdf",
+                           mime="application/pdf", key=f"pdf_{key}", type="primary", width="stretch")
+    except Exception as ex:  # never break the page because of PDF
+        c2.caption(f"PDF nahi ban saka: {ex}")
+
+
 # ------------------------------------------------------------------
 # STYLE
 # ------------------------------------------------------------------
@@ -309,6 +504,7 @@ st.markdown("""
 [data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(6) {background: linear-gradient(90deg, #0d9488, #14b8a6);}
 [data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(7) {background: linear-gradient(90deg, #dc2626, #f43f5e);}
 [data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(8) {background: linear-gradient(90deg, #ca8a04, #eab308);}
+[data-testid="stSidebar"] [role="radiogroup"] > div:nth-of-type(9) {background: linear-gradient(90deg, #475569, #64748b);}
 [data-testid="stSidebar"] .stButton button {background: linear-gradient(90deg, #f43f5e, #fb923c); color: #fff;
     border: none; border-radius: 10px; font-weight: 700; width: 100%;}
 /* ---------- Buttons & tables ---------- */
@@ -338,7 +534,6 @@ def sec(text_):
 # LOGIN
 # ------------------------------------------------------------------
 def login():
-    pwd = secret("APP_PASSWORD", "admin123")
     if st.session_state.get("ok"):
         return True
     st.markdown("""<style>
@@ -348,13 +543,19 @@ def login():
     </style>""", unsafe_allow_html=True)
     _, mid, _ = st.columns([1, 1, 1])
     with mid:
-        st.markdown(f"<h2 style='text-align:center;margin-bottom:0;color:#4f46e5'>🏠 {OWNER}</h2>"
+        if _ICON.exists():
+            import base64
+            _b64 = base64.b64encode(_ICON.read_bytes()).decode()
+            st.markdown(f"<div style='text-align:center'><img src='data:image/png;base64,{_b64}' "
+                        "style='width:110px;border-radius:24px;box-shadow:0 6px 18px rgba(0,0,0,.18)'></div>",
+                        unsafe_allow_html=True)
+        st.markdown(f"<h2 style='text-align:center;margin-bottom:0;color:#4f46e5'>{OWNER}</h2>"
                     "<p style='text-align:center;color:#6b7280;margin-top:4px'>SN Rent Manager · Rental Property Management</p>",
                     unsafe_allow_html=True)
         with st.form("login"):
             p = st.text_input("Password", type="password")
             if st.form_submit_button("Login", type="primary", width="stretch"):
-                if p == pwd:
+                if check_pwd(p):
                     st.session_state.ok = True
                     st.rerun()
                 else:
@@ -382,6 +583,7 @@ page = st.sidebar.radio("Menu", [
     "➕ Property Add / Edit",
     "➕ Tenant Add / Edit",
     "📑 Reports & Export",
+    "🔑 Password Change",
 ])
 st.sidebar.markdown("---")
 st.sidebar.caption("Database: " + ("☁️ Cloud (PostgreSQL)" if IS_PG else "💾 Local (SQLite)"))
@@ -588,8 +790,8 @@ elif page == "👤 Tenant Wise":
         if not led.empty:
             st.dataframe(led, width="stretch", hide_index=True, column_config={
                 c: st.column_config.NumberColumn(c, format="₹%.0f") for c in ["Due", "Received", "Balance"]})
-            st.download_button("⬇️ Ledger Excel download", to_excel({"Ledger": led}),
-                               file_name=f"Ledger_{r['name'].replace(' ', '_')}.xlsx")
+            download_buttons({"Ledger": led}, f"Ledger_{r['name'].replace(' ', '_')}",
+                             f"Tenant Ledger - {r['name']} ({r['property_name']})", f"led_{tid}")
         if r["mobile"] and r["balance"] > 0:
             msg = (f"Namaste {r['name']} ji, {r['property_name']} ka rent/bijli baki {inr(r['balance'])} hai. "
                    f"Kripya jald jama karein. Dhanyavad.\n- {OWNER}")
@@ -751,8 +953,7 @@ elif page == "⚡ Bijli Bill":
             sec("📋 Saare bills")
             pf = st.selectbox("Property filter", ["All"] + sorted(allb["Property"].dropna().unique().tolist()), key="eb_pf")
             show_electric(allb if pf == "All" else allb[allb["Property"] == pf])
-            st.download_button("⬇️ Bijli Bills Excel", to_excel({"Bijli Bills": allb.drop(columns="id")}),
-                               file_name=f"Bijli_Bills_{date.today().isoformat()}.xlsx")
+            download_buttons({"Bijli Bills": allb.drop(columns="id")}, "Bijli_Bills", "Bijli Bills", "ebl")
 
     with tab3:
         allb = electric_table()
@@ -931,13 +1132,13 @@ elif page == "➕ Tenant Add / Edit":
 # REPORTS
 # ------------------------------------------------------------------
 elif page == "📑 Reports & Export":
-    hero("📑 Reports & Export", "Saari reports ek jagah · har report ka Excel download")
+    hero("📑 Reports & Export", "Saari reports ek jagah · har report ka Excel aur PDF download")
     MONEY_FMT = lambda cols: {c: st.column_config.NumberColumn(c, format="₹%.0f") for c in cols}
 
     def rep_download(df_or_dict, fname):
         sheets = df_or_dict if isinstance(df_or_dict, dict) else {"Report": df_or_dict}
-        st.download_button("⬇️ Is report ka Excel download", to_excel(sheets),
-                           file_name=f"{fname}_{date.today().isoformat()}.xlsx", type="primary", key=f"dl_{fname}")
+        st.write("")
+        download_buttons(sheets, fname, rsel.split(" ", 1)[1].split("(")[0].strip(), f"rep_{fname}")
 
     REPORTS = [
         "📅 Monthly Rent Report (mahine ka hisaab)",
@@ -1295,6 +1496,33 @@ elif page == "📑 Reports & Export":
                           "Bijli Bills": electric_table().drop(columns=["id"], errors="ignore"),
                           "Properties": props.drop(columns=["id", "created_at"], errors="ignore")}, "Full_Rent_Report")
 
+
+
+# ------------------------------------------------------------------
+# PASSWORD CHANGE
+# ------------------------------------------------------------------
+elif page == "🔑 Password Change":
+    hero("🔑 Password Change", "Login ka password badlein")
+    _, mid, _ = st.columns([1, 2, 1])
+    with mid:
+        with st.form("pwd_change", clear_on_submit=True):
+            old = st.text_input("Purana Password", type="password")
+            new1 = st.text_input("Naya Password", type="password")
+            new2 = st.text_input("Naya Password dobara", type="password")
+            if st.form_submit_button("💾 Password badlein", type="primary", width="stretch"):
+                if not check_pwd(old):
+                    st.error("Purana password galat hai.")
+                elif len(new1) < 4:
+                    st.error("Naya password kam se kam 4 akshar ka hona chahiye.")
+                elif new1 != new2:
+                    st.error("Dono naye password match nahi ho rahe.")
+                elif new1 == old:
+                    st.error("Naya password purane se alag rakhein.")
+                else:
+                    set_setting("pwd_hash", hash_pwd(new1))
+                    st.success("Password badal gaya ✅ Agli baar naye password se login karein.")
+        st.caption("Password database mein surakshit (encrypted) roop mein save hota hai. "
+                   "Password bhool jayein to SN Softech Solutions (9993199719) se sampark karein.")
 
 st.markdown('<div class="footer">© SN Softech Solutions · Smart Software Solutions for Growing Businesses · 📞 9993199719</div>',
             unsafe_allow_html=True)

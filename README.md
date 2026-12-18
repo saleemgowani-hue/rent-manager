@@ -32,3 +32,8 @@ Default password: `admin123` (secrets mein APP_PASSWORD set karke badlein)
 App mein login karke side menu se **🖥️ Desktop Icon (Windows)** button dabayein, ya repo se `SN_Rent_Manager_Desktop_Icon.bat` download karein.
 File par double-click karein. Laptop ke Desktop aur Start Menu mein "SN Rent Manager" icon ban jayega. Icon dabane par app Chrome/Edge ki alag window mein khulega.
 Agar Windows "Windows protected your PC" dikhaye, to **More info** → **Run anyway** dabayein.
+
+## PDF Reports aur Password
+- Har report, tenant ledger aur bijli bill list ka **Excel** aur **PDF** dono download milta hai.
+- Side menu mein **🔑 Password Change** se password badlein. Naya password database mein encrypted save hota hai
+  (iske baad Secrets wala APP_PASSWORD use nahi hota).
