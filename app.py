@@ -645,7 +645,30 @@ def show_table(df, cols=None):
 # DASHBOARD
 # ------------------------------------------------------------------
 if page == "📊 Dashboard":
-    hero("📊 Dashboard", f"Aaj ki tareekh: {date.today().strftime('%d %B %Y')} · Saari properties ka hisaab ek nazar mein")
+    _ban = Path(__file__).parent / "assets" / "house_banner.jpg"
+    if _ban.exists():
+        import base64
+        _bb = base64.b64encode(_ban.read_bytes()).decode()
+        st.markdown(f"""
+        <style>
+        .dash-ban {{display:flex;border-radius:18px;overflow:hidden;margin-bottom:18px;
+             box-shadow:0 8px 24px rgba(79,70,229,.25);min-height:280px;}}
+        .dash-ban .txt {{flex:0 0 38%;background:linear-gradient(135deg,#4f46e5 0%,#9333ea 60%,#ec4899 100%);
+             color:#fff;padding:26px;display:flex;flex-direction:column;justify-content:center;}}
+        .dash-ban .pic {{flex:1;min-height:280px;background:url('data:image/jpeg;base64,{_bb}') center/cover no-repeat;}}
+        @media (max-width: 700px) {{ .dash-ban {{flex-direction:column-reverse;}} .dash-ban .pic {{min-height:200px;}} }}
+        </style>
+        <div class="dash-ban">
+          <div class="txt">
+            <div><span class="owner-badge">🏠 {OWNER}</span></div>
+            <div style="font-size:30px;font-weight:800;margin-top:4px">📊 Dashboard</div>
+            <div style="opacity:.92;margin-top:6px">Aaj ki tareekh: {date.today().strftime('%d %B %Y')}</div>
+            <div style="opacity:.92">Saari properties ka hisaab ek nazar mein</div>
+          </div>
+          <div class="pic"></div>
+        </div>""", unsafe_allow_html=True)
+    else:
+        hero("📊 Dashboard", f"Aaj ki tareekh: {date.today().strftime('%d %B %Y')} · Saari properties ka hisaab ek nazar mein")
     act = summ[summ["active"] == 1] if not summ.empty else summ
     c = st.columns(4)
     kpi(c[0], "Total Properties", len(props), "blue", "🏢")
